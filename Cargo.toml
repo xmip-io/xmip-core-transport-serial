@@ -31,7 +31,7 @@ xcore = { workspace = true }
 # operation on it is waited for by the estate's one overlapped wait, net's
 # (`net::system::overlapped`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = ["Win32_Devices_Communication", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+windows-sys = { version = "0.101", optional = true, features = ["Win32_Devices_Communication", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 net = { workspace = true, optional = true }
 
 # On Unix, `serialport`'s port, waited on with `poll` beside the reads and

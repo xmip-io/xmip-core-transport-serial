@@ -25,7 +25,9 @@ use crate::{Framing, Opens, Port, SerialTransport, Watch};
 /// port it breaks fails its next read. Where it answers, each frame written
 /// to it is answered at once with the frame in capitals, over whatever it
 /// sent before that was not read yet: an answer a frame was written over
-/// is lost, as two speakers on one pair of wires lose it.
+/// is lost, as two speakers on one pair of wires lose it. It counts each
+/// watch that begins to wait and each read that finds it silent, for a
+/// test to wait on.
 ///
 /// Its silence is over at once: a read or a watch of a port it sent nothing
 /// times out at once, unless it [`Bench::waits`], when a watch waits until
@@ -44,6 +46,8 @@ pub struct Bench {
     idles: Arc<AtomicBool>,
     /// Raised as each watch begins to wait for the device.
     watching: Arc<Revision>,
+    /// Raised as each read of a port finds nothing the device sent.
+    silent: Arc<Revision>,
 }
 
 impl Bench {
@@ -98,7 +102,14 @@ impl Bench {
     /// for the device since the bench was set up; whether they had.
     #[must_use]
     pub fn watching(&self, count: u64, within: Duration) -> bool {
-        self.watching.wait(count.saturating_sub(1), within) >= count
+        reached(&self.watching, count, within)
+    }
+
+    /// Waited, at most `within`, until `count` reads of a port have found
+    /// the device silent since the bench was set up; whether they had.
+    #[must_use]
+    pub fn found_silent(&self, count: u64, within: Duration) -> bool {
+        reached(&self.silent, count, within)
     }
 
     /// A line on the bench at `COM9`, 2400 baud, its frames `length` bytes
@@ -116,6 +127,12 @@ impl Bench {
             .framed(Framing::Fixed(length))
             .opened_by(Arc::new(self.clone()))
     }
+}
+
+/// Waited, at most `within`, until `revision` reached `count`; whether it
+/// had.
+fn reached(revision: &Revision, count: u64, within: Duration) -> bool {
+    revision.wait(count.saturating_sub(1), within) >= count
 }
 
 impl Opens for Bench {
@@ -158,7 +175,10 @@ impl Read for Benched {
             return Err(ErrorKind::BrokenPipe.into());
         }
         match self.sent.bytes.locked().read(buf)? {
-            0 => Err(ErrorKind::TimedOut.into()),
+            0 => {
+                self.bench.silent.raise();
+                Err(ErrorKind::TimedOut.into())
+            }
             read => Ok(read),
         }
     }

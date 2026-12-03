@@ -504,7 +504,13 @@ mod tests {
 
     /// Two receives waiting idle on one port: one waits on its watch, the
     /// other for what that one sees, and each frame the device sends is
-    /// read by one of them while the other waits on for the next.
+    /// read by one of them while the other waits on for the next. The
+    /// device sends once both have looked and found the port silent: a
+    /// receive still on its first look reads the frame before the watch
+    /// woken for it looks, and the watch, finding the port silent again,
+    /// rightly waits on for the next, so no second watch began and the test
+    /// waited its whole bound (2026-12-03, about one run in eight on a
+    /// loaded machine).
     #[test]
     fn two_receives_waiting_on_one_port_each_read_a_frame() {
         let bench = Bench::waits();
@@ -519,6 +525,7 @@ mod tests {
                 .map(|line| scope.spawn(move || Line::receive(line, TIMEOUT)))
                 .collect();
             assert!(bench.watching(1, WITHIN), "one waits on the watch");
+            assert!(bench.found_silent(2, WITHIN), "and the other has looked");
             bench.sends(b"one");
             assert!(bench.watching(2, WITHIN), "then the other");
             bench.sends(b"two");
