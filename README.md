@@ -1,6 +1,6 @@
 # xmip-core-transport-serial
 
-Serial transport: bytes on a serial port, delimited or fixed-length frames, one frame is one Stream. A technology of [xmip-core-transport](https://github.com/IlleNilsson/xmip-core-transport).
+Serial transport: bytes on a serial port, delimited or fixed-length frames, one frame is one Stream. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
 A protocol riding on the line frames it in its own terms (`Framing`): a delimiter, a fixed length, the length the frame says of itself (`Framing::Measured`, M-Bus's and HART's), or SLIP's ends and escapes (`Framing::Slip`, RFC 1055), which the host controller interface of IMST's wireless M-Bus receiver sticks frames each message by, the one SLIP in the estate. `Framing::frame` is public, so a far end answering as a device frames what it writes with it too.
 
@@ -38,7 +38,7 @@ capability does not.
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.
 
 ## The port
 
