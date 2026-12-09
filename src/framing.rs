@@ -84,8 +84,9 @@ pub type Measure = fn(&[u8]) -> Result<Option<usize>>;
 /// Read one frame from `reader` under `framing`.
 ///
 /// # Errors
-/// The line closed inside a frame, a delimited or SLIP frame outgrew
-/// [`MAX_FRAME`], or a SLIP escape stood for nothing it escapes.
+/// The line closed inside a frame, a frame outgrew [`MAX_FRAME`], a
+/// measured frame said a length shorter than what was read of it, or a SLIP
+/// escape stood for nothing it escapes.
 pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8>> {
     match framing {
         Framing::Fixed(length) => {
@@ -107,7 +108,10 @@ pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8
                     if length > MAX_FRAME {
                         return Err(protocol_error("a frame over the size Xmip will read"));
                     }
-                    let mut rest = vec![0u8; length.saturating_sub(frame.len())];
+                    let rest = length.checked_sub(frame.len()).ok_or_else(|| {
+                        protocol_error("a frame that says it is shorter than what was read of it")
+                    })?;
+                    let mut rest = vec![0u8; rest];
                     reader
                         .read_exact(&mut rest)
                         .map_err(|e| classify("reading a measured frame", &e))?;

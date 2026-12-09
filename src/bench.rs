@@ -32,7 +32,7 @@ use crate::{Framing, Opens, Port, SerialTransport, Watch};
 /// Its silence is over at once: a read or a watch of a port it sent nothing
 /// times out at once, unless it [`Bench::waits`], when a watch waits until
 /// it sends, the port closes, or the wait runs out.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Bench {
     ports: Arc<Mutex<Vec<Weak<Sent>>>>,
     pub(crate) written: Arc<Mutex<Vec<u8>>>,

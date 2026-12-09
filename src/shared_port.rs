@@ -107,9 +107,19 @@ pub struct Exchange<'a> {
     open: MutexGuard<'a, Option<Open>>,
 }
 
+/// The line it is held for; the port, which has no `Debug` of its own, left
+/// out.
+impl std::fmt::Debug for Exchange<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Exchange")
+            .field("line", self.line)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> Exchange<'a> {
     /// `line`'s device's port, held.
-    pub(crate) fn held(line: &'a SerialTransport) -> Self {
+    pub(crate) fn new(line: &'a SerialTransport) -> Self {
         Self {
             line,
             open: line.shared.open.locked(),
@@ -252,7 +262,7 @@ pub(crate) fn arriving(
     let clock = SystemClock;
     let began = clock.monotonic_nanos();
     loop {
-        let mut held = Exchange::held(line);
+        let mut held = Exchange::new(line);
         if held.begun(Duration::ZERO, wait)? {
             return read_frame(held.opened()?, framing).map(Some);
         }

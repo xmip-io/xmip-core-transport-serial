@@ -103,6 +103,20 @@ pub struct SerialTransport {
     shared: Arc<SharedPort>,
 }
 
+/// The line as a Location names it; the device's shared port, which has no
+/// `Debug` of its own, left out.
+#[cfg(feature = "default")]
+impl std::fmt::Debug for SerialTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SerialTransport")
+            .field("port", &self.port)
+            .field("baud", &self.baud)
+            .field("framing", &self.framing)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(feature = "default")]
 impl SerialTransport {
     /// `port` at `baud`, frames ending in `\r\n`, on the operating system's
@@ -134,7 +148,7 @@ impl SerialTransport {
     /// while it holds it: the port is held already.
     #[must_use]
     pub fn exchanging(&self) -> Exchange<'_> {
-        Exchange::held(self)
+        Exchange::new(self)
     }
 
     /// How long a write waits on the port, and a read unless it is handed

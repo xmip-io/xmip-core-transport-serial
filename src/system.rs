@@ -24,7 +24,12 @@
 //! is kept; its watch polls a copy of its descriptor beside a pipe its
 //! port's close writes to (`transport::socket::ready`), lending the copy,
 //! which `serialport` hands out only as a raw descriptor.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the serial port's calls to the system cross a C interface here and nowhere \
+              else in the crate (ADR-0050, amendment 2026-09-25; ADR-0064, amendment \
+              2026-11-15)"
+)]
 
 #[cfg(windows)]
 pub(crate) use com::ComPort;
@@ -64,11 +69,7 @@ mod com {
     /// The outcome of a call returning a `BOOL`: its failure in the last
     /// error.
     fn done(called: BOOL) -> io::Result<()> {
-        if called == 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
+        (called != 0).ok_or_else(io::Error::last_os_error)
     }
 
     /// A COM port open for overlapped I/O.
@@ -143,7 +144,8 @@ mod com {
         fn set(&self, change: impl FnOnce(&mut DCB)) -> io::Result<()> {
             // SAFETY: all zero is a DCB before `GetCommState` fills it.
             let mut dcb: DCB = unsafe { std::mem::zeroed() };
-            dcb.DCBlength = u32::try_from(size_of::<DCB>()).unwrap_or(u32::MAX);
+            dcb.DCBlength = u32::try_from(size_of::<DCB>())
+                .expect("a DCB's size should fit the u32 it is told in");
             // SAFETY: the handle is open; `dcb` is writable, its length set.
             done(unsafe { GetCommState(self.raw(), &raw mut dcb) })?;
             change(&mut dcb);
@@ -178,6 +180,8 @@ mod com {
     /// out, as `serialport`'s read does.
     impl io::Read for ComPort {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            // A ceiling: a buffer longer than the call's u32 length is asked
+            // for what that holds, and a read may read less than its buffer.
             let (handle, length) = (self.raw(), u32::try_from(buf.len()).unwrap_or(u32::MAX));
             let into = buf.as_mut_ptr();
             let read = waited(On::File(handle), &self.io, None, None, |overlapped| {
@@ -195,6 +199,8 @@ mod com {
 
     impl io::Write for ComPort {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            // A ceiling, as a read's: a write answers how much it wrote, and
+            // `write_all` writes the rest.
             let (handle, length) = (self.raw(), u32::try_from(buf.len()).unwrap_or(u32::MAX));
             waited(On::File(handle), &self.io, None, None, |overlapped| {
                 // SAFETY: `buf` is readable for `length` bytes and outlives
@@ -309,7 +315,13 @@ mod descriptor {
 
         fn cancel(&self) {
             // A byte in the pipe, never read: every poll after it ends at
-            // once. A pipe that will not take it is full of them already.
+            // once.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a watch is cancelled once, as its port closes, into a pipe of its own \
+                          with room for the byte; were it refused, the wait under way would end \
+                          at its own timeout instead"
+            )]
             let _ = (&self.closing.1).write(&[0]);
         }
     }
