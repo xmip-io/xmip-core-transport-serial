@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn serial_declares_its_settings_and_reads_through_them() {
-        assert_eq!(SerialTransport::SETTINGS.problems(), Vec::<String>::new());
+        SerialTransport::SETTINGS.assert_sound();
         let given = [
             ("baud".to_string(), Given::Integer(19_200)),
             ("length".to_string(), Given::Integer(12)),
