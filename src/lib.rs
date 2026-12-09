@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(first.taken().expect("taken").bytes, b"first");
         assert_eq!(frame(line.read_one(&mut reader)), b"sec\rond");
         assert_matches!(line.read_one(&mut reader), Err(_), "the line closed");
-        assert_eq!(line.framing.frame(b"go").expect("framed"), b"go\r\n");
+        assert_eq!(&*line.framing.frame(b"go").expect("framed"), b"go\r\n");
         assert_eq!(line.origin(), "serial://COM3?baud=9600");
         assert_eq!(line.port(), "COM3");
     }
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(frame(line.read_one(&mut reader)), b"abcd");
         assert_eq!(frame(line.read_one(&mut reader)), b"efgh");
         assert_matches!(line.framing.frame(b"abc"), Err(_));
-        assert_eq!(line.framing.frame(b"abcd").expect("framed"), b"abcd");
+        assert_eq!(&*line.framing.frame(b"abcd").expect("framed"), b"abcd");
     }
 
     #[test]

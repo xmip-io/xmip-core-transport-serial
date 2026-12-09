@@ -3,6 +3,7 @@
 //! bytes, or SLIP's ends and escapes — and reading one frame by that rule
 //! from any byte source.
 
+use std::borrow::Cow;
 use std::io::BufRead;
 
 use transport::error::{Result, classify, protocol_error};
@@ -41,19 +42,16 @@ impl Framing {
     /// `bytes` as one frame on a line framed so: the delimiter appended,
     /// the fixed length enforced, or the frame between SLIP's ends with
     /// what it holds of them escaped; a measured frame says its own length.
+    /// A fixed or measured frame is `bytes` themselves, borrowed.
     ///
     /// # Errors
     /// A fixed-length frame of the wrong length.
-    pub fn frame(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+    pub fn frame<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, [u8]>> {
         match self {
-            Self::Delimited(delimiter) => {
-                let mut out = bytes.to_vec();
-                out.extend_from_slice(delimiter);
-                Ok(out)
-            }
-            Self::Fixed(length) if bytes.len() == *length => Ok(bytes.to_vec()),
-            Self::Measured(_) => Ok(bytes.to_vec()),
-            Self::Slip => Ok(slipped(bytes)),
+            Self::Delimited(delimiter) => Ok(Cow::Owned([bytes, delimiter.as_slice()].concat())),
+            Self::Fixed(length) if bytes.len() == *length => Ok(Cow::Borrowed(bytes)),
+            Self::Measured(_) => Ok(Cow::Borrowed(bytes)),
+            Self::Slip => Ok(Cow::Owned(slipped(bytes))),
             Self::Fixed(length) => Err(protocol_error(format!(
                 "a frame of {} bytes on a line framed at {length}",
                 bytes.len()
@@ -198,7 +196,7 @@ mod tests {
         let message = [0x01, END, 0x02, ESC, 0x03];
         let framed = Framing::Slip.frame(&message).expect("framed");
         assert_eq!(
-            framed,
+            *framed,
             [END, 0x01, ESC, ESC_END, 0x02, ESC, ESC_ESC, 0x03, END]
         );
         let mut reader = std::io::BufReader::new(&framed[..]);
