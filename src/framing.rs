@@ -64,7 +64,7 @@ impl Framing {
 
 /// `bytes` between two SLIP ends, each end and escape in them escaped.
 fn slipped(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 2);
+    let mut out = Vec::with_capacity(bytes.len().saturating_add(2));
     out.push(END);
     for byte in bytes {
         match *byte {
@@ -108,14 +108,15 @@ pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8
                     if length > MAX_FRAME {
                         return Err(protocol_error("a frame over the size Xmip will read"));
                     }
-                    let rest = length.checked_sub(frame.len()).ok_or_else(|| {
+                    // The rest read into the frame itself, past what was read.
+                    let read = frame.len();
+                    frame.resize(length, 0);
+                    let rest = frame.get_mut(read..).ok_or_else(|| {
                         protocol_error("a frame that says it is shorter than what was read of it")
                     })?;
-                    let mut rest = vec![0u8; rest];
                     reader
-                        .read_exact(&mut rest)
+                        .read_exact(rest)
                         .map_err(|e| classify("reading a measured frame", &e))?;
-                    frame.extend(rest);
                     return Ok(frame);
                 }
             }
@@ -126,16 +127,15 @@ pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8
                 .ok_or_else(|| protocol_error("an empty delimiter"))?;
             let mut frame = Vec::new();
             loop {
-                let mut chunk = Vec::new();
                 let read = reader
-                    .read_until(last, &mut chunk)
+                    .read_until(last, &mut frame)
                     .map_err(|e| classify("reading a delimited frame", &e))?;
                 if read == 0 {
                     return Err(protocol_error("the line closed inside a frame"));
                 }
-                frame.extend_from_slice(&chunk);
                 if frame.ends_with(delimiter) {
-                    frame.truncate(frame.len() - delimiter.len());
+                    // The frame ends with the delimiter, so holds it whole.
+                    frame.truncate(frame.len().saturating_sub(delimiter.len()));
                     return Ok(frame);
                 }
                 if frame.len() > MAX_FRAME {
@@ -191,6 +191,7 @@ fn unslipped(escaped: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn a_slip_frame_escapes_its_ends_and_escapes_and_reads_back() {
@@ -219,25 +220,23 @@ mod tests {
         assert_eq!(first, [0x01, 0x01, 0x16, 0x07]);
         let second = read_frame(&mut reader, &Framing::Slip).expect("second");
         assert_eq!(second, [0x01, 0x02, 0x00, 0xa0, 0xaf]);
-        assert!(read_frame(&mut reader, &Framing::Slip).is_err(), "closed");
+        assert_matches!(read_frame(&mut reader, &Framing::Slip), Err(_), "closed");
     }
 
     #[test]
     fn a_slip_frame_cut_short_or_wrongly_escaped_is_refused() {
         let cut = [END, 0x01, 0x02];
         let mut reader = std::io::BufReader::new(&cut[..]);
-        assert!(
-            read_frame(&mut reader, &Framing::Slip).is_err(),
-            "cut short"
-        );
+        assert_matches!(read_frame(&mut reader, &Framing::Slip), Err(_), "cut short");
         let wrong = [END, 0x01, ESC, 0x02, END];
         let mut reader = std::io::BufReader::new(&wrong[..]);
         let error = read_frame(&mut reader, &Framing::Slip).expect_err("no such escape");
         assert!(error.message.contains("escape"), "{error}");
         let trailing = [END, 0x01, ESC, END];
         let mut reader = std::io::BufReader::new(&trailing[..]);
-        assert!(
-            read_frame(&mut reader, &Framing::Slip).is_err(),
+        assert_matches!(
+            read_frame(&mut reader, &Framing::Slip),
+            Err(_),
             "an escape at the end"
         );
     }

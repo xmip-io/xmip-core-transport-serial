@@ -339,8 +339,10 @@ fn put(port: &mut dyn Port, wait: Duration, framed: &[u8]) -> std::io::Result<()
     port.flush()
 }
 
-/// The Unix path on a real descriptor, a pseudo-terminal's.
-#[cfg(all(test, unix))]
+/// The Unix path on a real descriptor, a pseudo-terminal's. Two `cfg`s, so
+/// Clippy reads the module as a test's.
+#[cfg(test)]
+#[cfg(unix)]
 mod pseudo_terminal;
 
 #[cfg(test)]
@@ -348,6 +350,7 @@ mod tests {
     use super::*;
     use crate::bench::Bench;
     use crate::declaration::TIMEOUT;
+    use std::assert_matches;
     use std::sync::atomic::Ordering;
     use transport::arrived::next_arrival;
     use transport::line::Line;
@@ -435,8 +438,9 @@ mod tests {
         let second = bench.line(3).shared_by(&node);
         assert_eq!(answered(&first, b"ask"), b"ASK");
         bench.broken.store(true, Ordering::Relaxed);
-        assert!(
-            Line::exchange(&first, b"ask", WAIT).is_err(),
+        assert_matches!(
+            Line::exchange(&first, b"ask", WAIT),
+            Err(_),
             "the port broke"
         );
         for line in [&second, &first, &second] {
@@ -530,6 +534,10 @@ mod tests {
             bench.line(3).shared_by(&node),
         ];
         std::thread::scope(|scope| {
+            #[expect(
+                clippy::needless_collect,
+                reason = "both receives wait before the device sends, not as each is joined"
+            )]
             let waiting: Vec<_> = lines
                 .iter()
                 .map(|line| scope.spawn(move || Line::receive(line, TIMEOUT)))
@@ -563,7 +571,7 @@ mod tests {
             assert!(bench.watching(1, WITHIN), "the receive waits on the watch");
             bench.broken.store(true, Ordering::Relaxed);
             let broke = Line::exchange(&asking, b"ask", WAIT);
-            assert!(broke.is_err(), "the port broke: {broke:?}");
+            assert_matches!(broke, Err(_), "the port broke: {broke:?}");
             assert!(bench.watching(2, WITHIN), "on the port opened again");
             bench.sends(b"yes");
             let read = received.join().expect("joined").expect("read");

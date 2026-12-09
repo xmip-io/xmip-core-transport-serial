@@ -144,8 +144,7 @@ mod com {
         fn set(&self, change: impl FnOnce(&mut DCB)) -> io::Result<()> {
             // SAFETY: all zero is a DCB before `GetCommState` fills it.
             let mut dcb: DCB = unsafe { std::mem::zeroed() };
-            dcb.DCBlength = u32::try_from(size_of::<DCB>())
-                .expect("a DCB's size should fit the u32 it is told in");
+            dcb.DCBlength = u32::try_from(size_of::<DCB>()).map_err(io::Error::other)?;
             // SAFETY: the handle is open; `dcb` is writable, its length set.
             done(unsafe { GetCommState(self.raw(), &raw mut dcb) })?;
             change(&mut dcb);
