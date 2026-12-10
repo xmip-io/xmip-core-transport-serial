@@ -3,6 +3,7 @@
 //! bytes, or SLIP's ends and escapes — and reading one frame by that rule
 //! from any byte source.
 
+use std::borrow::Cow;
 use std::io::BufRead;
 
 use transport::error::{Result, classify, protocol_error};
@@ -41,19 +42,16 @@ impl Framing {
     /// `bytes` as one frame on a line framed so: the delimiter appended,
     /// the fixed length enforced, or the frame between SLIP's ends with
     /// what it holds of them escaped; a measured frame says its own length.
+    /// A fixed or measured frame is `bytes` themselves, borrowed.
     ///
     /// # Errors
     /// A fixed-length frame of the wrong length.
-    pub fn frame(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+    pub fn frame<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, [u8]>> {
         match self {
-            Self::Delimited(delimiter) => {
-                let mut out = bytes.to_vec();
-                out.extend_from_slice(delimiter);
-                Ok(out)
-            }
-            Self::Fixed(length) if bytes.len() == *length => Ok(bytes.to_vec()),
-            Self::Measured(_) => Ok(bytes.to_vec()),
-            Self::Slip => Ok(slipped(bytes)),
+            Self::Delimited(delimiter) => Ok(Cow::Owned([bytes, delimiter.as_slice()].concat())),
+            Self::Fixed(length) if bytes.len() == *length => Ok(Cow::Borrowed(bytes)),
+            Self::Measured(_) => Ok(Cow::Borrowed(bytes)),
+            Self::Slip => Ok(Cow::Owned(slipped(bytes))),
             Self::Fixed(length) => Err(protocol_error(format!(
                 "a frame of {} bytes on a line framed at {length}",
                 bytes.len()
@@ -64,7 +62,7 @@ impl Framing {
 
 /// `bytes` between two SLIP ends, each end and escape in them escaped.
 fn slipped(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 2);
+    let mut out = Vec::with_capacity(bytes.len().saturating_add(2));
     out.push(END);
     for byte in bytes {
         match *byte {
@@ -84,8 +82,9 @@ pub type Measure = fn(&[u8]) -> Result<Option<usize>>;
 /// Read one frame from `reader` under `framing`.
 ///
 /// # Errors
-/// The line closed inside a frame, a delimited or SLIP frame outgrew
-/// [`MAX_FRAME`], or a SLIP escape stood for nothing it escapes.
+/// The line closed inside a frame, a frame outgrew [`MAX_FRAME`], a
+/// measured frame said a length shorter than what was read of it, or a SLIP
+/// escape stood for nothing it escapes.
 pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8>> {
     match framing {
         Framing::Fixed(length) => {
@@ -107,11 +106,15 @@ pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8
                     if length > MAX_FRAME {
                         return Err(protocol_error("a frame over the size Xmip will read"));
                     }
-                    let mut rest = vec![0u8; length.saturating_sub(frame.len())];
+                    // The rest read into the frame itself, past what was read.
+                    let read = frame.len();
+                    frame.resize(length, 0);
+                    let rest = frame.get_mut(read..).ok_or_else(|| {
+                        protocol_error("a frame that says it is shorter than what was read of it")
+                    })?;
                     reader
-                        .read_exact(&mut rest)
+                        .read_exact(rest)
                         .map_err(|e| classify("reading a measured frame", &e))?;
-                    frame.extend(rest);
                     return Ok(frame);
                 }
             }
@@ -122,16 +125,15 @@ pub fn read_frame(reader: &mut impl BufRead, framing: &Framing) -> Result<Vec<u8
                 .ok_or_else(|| protocol_error("an empty delimiter"))?;
             let mut frame = Vec::new();
             loop {
-                let mut chunk = Vec::new();
                 let read = reader
-                    .read_until(last, &mut chunk)
+                    .read_until(last, &mut frame)
                     .map_err(|e| classify("reading a delimited frame", &e))?;
                 if read == 0 {
                     return Err(protocol_error("the line closed inside a frame"));
                 }
-                frame.extend_from_slice(&chunk);
                 if frame.ends_with(delimiter) {
-                    frame.truncate(frame.len() - delimiter.len());
+                    // The frame ends with the delimiter, so holds it whole.
+                    frame.truncate(frame.len().saturating_sub(delimiter.len()));
                     return Ok(frame);
                 }
                 if frame.len() > MAX_FRAME {
@@ -187,13 +189,14 @@ fn unslipped(escaped: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn a_slip_frame_escapes_its_ends_and_escapes_and_reads_back() {
         let message = [0x01, END, 0x02, ESC, 0x03];
         let framed = Framing::Slip.frame(&message).expect("framed");
         assert_eq!(
-            framed,
+            *framed,
             [END, 0x01, ESC, ESC_END, 0x02, ESC, ESC_ESC, 0x03, END]
         );
         let mut reader = std::io::BufReader::new(&framed[..]);
@@ -215,25 +218,23 @@ mod tests {
         assert_eq!(first, [0x01, 0x01, 0x16, 0x07]);
         let second = read_frame(&mut reader, &Framing::Slip).expect("second");
         assert_eq!(second, [0x01, 0x02, 0x00, 0xa0, 0xaf]);
-        assert!(read_frame(&mut reader, &Framing::Slip).is_err(), "closed");
+        assert_matches!(read_frame(&mut reader, &Framing::Slip), Err(_), "closed");
     }
 
     #[test]
     fn a_slip_frame_cut_short_or_wrongly_escaped_is_refused() {
         let cut = [END, 0x01, 0x02];
         let mut reader = std::io::BufReader::new(&cut[..]);
-        assert!(
-            read_frame(&mut reader, &Framing::Slip).is_err(),
-            "cut short"
-        );
+        assert_matches!(read_frame(&mut reader, &Framing::Slip), Err(_), "cut short");
         let wrong = [END, 0x01, ESC, 0x02, END];
         let mut reader = std::io::BufReader::new(&wrong[..]);
         let error = read_frame(&mut reader, &Framing::Slip).expect_err("no such escape");
         assert!(error.message.contains("escape"), "{error}");
         let trailing = [END, 0x01, ESC, END];
         let mut reader = std::io::BufReader::new(&trailing[..]);
-        assert!(
-            read_frame(&mut reader, &Framing::Slip).is_err(),
+        assert_matches!(
+            read_frame(&mut reader, &Framing::Slip),
+            Err(_),
             "an escape at the end"
         );
     }

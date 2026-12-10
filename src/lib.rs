@@ -42,6 +42,13 @@
 //! [`declaration`]. It is the same on every operating system. The code is
 //! behind the default feature, the port included.
 
+// Bytes off the wire are a Party's: arithmetic on them is checked, and every
+// index into them is a `get`. A test indexes the bytes it built itself.
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
+
 #[cfg(feature = "default")]
 use std::{io::BufRead, sync::Arc, time::Duration};
 
@@ -103,6 +110,20 @@ pub struct SerialTransport {
     shared: Arc<SharedPort>,
 }
 
+/// The line as a Location names it; the device's shared port, which has no
+/// `Debug` of its own, left out.
+#[cfg(feature = "default")]
+impl std::fmt::Debug for SerialTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SerialTransport")
+            .field("port", &self.port)
+            .field("baud", &self.baud)
+            .field("framing", &self.framing)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(feature = "default")]
 impl SerialTransport {
     /// `port` at `baud`, frames ending in `\r\n`, on the operating system's
@@ -134,7 +155,7 @@ impl SerialTransport {
     /// while it holds it: the port is held already.
     #[must_use]
     pub fn exchanging(&self) -> Exchange<'_> {
-        Exchange::held(self)
+        Exchange::new(self)
     }
 
     /// How long a write waits on the port, and a read unless it is handed
@@ -360,8 +381,8 @@ mod tests {
         assert!(!first.defers(), "a serial line is at-most-once");
         assert_eq!(first.taken().expect("taken").bytes, b"first");
         assert_eq!(frame(line.read_one(&mut reader)), b"sec\rond");
-        assert!(line.read_one(&mut reader).is_err(), "the line closed");
-        assert_eq!(line.framing.frame(b"go").expect("framed"), b"go\r\n");
+        assert_matches!(line.read_one(&mut reader), Err(_), "the line closed");
+        assert_eq!(&*line.framing.frame(b"go").expect("framed"), b"go\r\n");
         assert_eq!(line.origin(), "serial://COM3?baud=9600");
         assert_eq!(line.port(), "COM3");
     }
@@ -372,8 +393,8 @@ mod tests {
         let mut reader = std::io::BufReader::new(&b"abcdefgh"[..]);
         assert_eq!(frame(line.read_one(&mut reader)), b"abcd");
         assert_eq!(frame(line.read_one(&mut reader)), b"efgh");
-        assert!(line.framing.frame(b"abc").is_err());
-        assert_eq!(line.framing.frame(b"abcd").expect("framed"), b"abcd");
+        assert_matches!(line.framing.frame(b"abc"), Err(_));
+        assert_eq!(&*line.framing.frame(b"abcd").expect("framed"), b"abcd");
     }
 
     #[test]
@@ -395,8 +416,8 @@ mod tests {
         let arrived = loopback.round(b"eot\x04inside").expect("fixed");
         assert_eq!(arrived.bytes, b"eot\x04inside");
         assert_matches!(loopback.framing_for(b"eot\x04inside"), Framing::Fixed(10));
-        assert!(loopback.ceiling().is_none());
-        assert!(loopback.refuses(b"eot\x04inside").is_none());
+        assert_matches!(loopback.ceiling(), None);
+        assert_matches!(loopback.refuses(b"eot\x04inside"), None);
     }
 
     #[test]
@@ -426,8 +447,8 @@ mod tests {
         let mut reader = std::io::BufReader::new(&b"\x02ab\x01c\x00"[..]);
         assert_eq!(frame(port.read_one(&mut reader)), b"\x02ab");
         assert_eq!(frame(port.read_one(&mut reader)), b"\x01c");
-        assert!(port.read_one(&mut reader).is_err(), "no length");
-        assert!(port.read_one(&mut reader).is_err(), "the line closed");
+        assert_matches!(port.read_one(&mut reader), Err(_), "no length");
+        assert_matches!(port.read_one(&mut reader), Err(_), "the line closed");
     }
 
     #[test]
@@ -469,7 +490,7 @@ mod tests {
         assert!(Transport::receive(&line).expect("quiet").is_empty());
         bench.sends(b"ye");
         let cut = Line::receive(&line, Duration::from_millis(250));
-        assert!(cut.is_err(), "a frame cut off is no silence");
+        assert_matches!(cut, Err(_), "a frame cut off is no silence");
         assert_eq!(bench.opened(), 1, "a timeout leaves the port open");
     }
 
@@ -511,7 +532,7 @@ mod tests {
         let line = bench.line(3);
         Line::transmit(&line, b"ask").expect("sent");
         bench.broken.store(true, Ordering::Relaxed);
-        assert!(Line::receive(&line, Duration::from_millis(250)).is_err());
+        assert_matches!(Line::receive(&line, Duration::from_millis(250)), Err(_));
         Line::transmit(&line, b"ask").expect("sent again");
         assert_eq!(bench.opened(), 2);
     }
@@ -525,7 +546,7 @@ mod tests {
         let error = Line::receive(&port, Duration::from_millis(250)).expect_err("no port");
         assert!(error.retryable, "{error}");
         assert!(error.message.contains("xmip-no-such-port"), "{error}");
-        assert!(Transport::receive(&port).is_err(), "refused again");
+        assert_matches!(Transport::receive(&port), Err(_), "refused again");
     }
 
     #[test]

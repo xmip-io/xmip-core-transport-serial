@@ -32,7 +32,7 @@ use crate::{Framing, Opens, Port, SerialTransport, Watch};
 /// Its silence is over at once: a read or a watch of a port it sent nothing
 /// times out at once, unless it [`Bench::waits`], when a watch waits until
 /// it sends, the port closes, or the wait runs out.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Bench {
     ports: Arc<Mutex<Vec<Weak<Sent>>>>,
     pub(crate) written: Arc<Mutex<Vec<u8>>>,
@@ -76,12 +76,20 @@ impl Bench {
     /// `bytes` into the port open now, over what was sent before and not
     /// read yet where `over`, and whatever waits on it told.
     fn sent(&self, bytes: &[u8], over: bool) {
-        for port in self.ports.locked().iter().filter_map(Weak::upgrade) {
-            let mut sent = port.bytes.locked();
-            if over {
-                sent.clear();
+        let open: Vec<Arc<Sent>> = self
+            .ports
+            .locked()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        for port in open {
+            {
+                let mut sent = port.bytes.locked();
+                if over {
+                    sent.clear();
+                }
+                sent.extend(bytes);
             }
-            sent.extend(bytes);
             port.came.notify_all();
         }
     }
@@ -145,6 +153,7 @@ impl Opens for Bench {
         }
         let sent = Arc::default();
         ports.push(Arc::downgrade(&sent));
+        drop(ports);
         Ok(Box::new(Benched {
             sent,
             bench: self.clone(),
@@ -174,7 +183,8 @@ impl Read for Benched {
         if self.bench.broken.swap(false, Ordering::Relaxed) {
             return Err(ErrorKind::BrokenPipe.into());
         }
-        match self.sent.bytes.locked().read(buf)? {
+        let read = self.sent.bytes.locked().read(buf)?;
+        match read {
             0 => {
                 self.bench.silent.raise();
                 Err(ErrorKind::TimedOut.into())
@@ -225,6 +235,11 @@ struct Watched {
 }
 
 impl Watch for Watched {
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the bytes are held from the look through the wait, or a send between them is \
+                  missed"
+    )]
     fn readable(&self, wait: Duration) -> std::io::Result<bool> {
         self.bench.watched.locked().push(wait);
         let closing = || self.sent.closing.load(Ordering::Relaxed);

@@ -46,11 +46,12 @@ fn on_one_node(path: &str) -> [SerialTransport; 2] {
 /// watch: whether one does.
 fn watched(line: &SerialTransport) -> bool {
     let shared = &line.shared;
-    let watching = shared.watching.locked();
-    let (watching, _) =
-        shared
-            .watched
-            .wait_timeout_while(&shared.watching, watching, WITHIN, |w| !w.led);
+    let (watching, _) = shared.watched.wait_timeout_while(
+        &shared.watching,
+        shared.watching.locked(),
+        WITHIN,
+        |w| !w.led,
+    );
     watching.led
 }
 

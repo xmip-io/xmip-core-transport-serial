@@ -31,7 +31,7 @@ impl Configured for SerialTransport {
 
     fn configured(address: &str, settings: &Read) -> Result<Self> {
         let baud = u32::try_from(settings.integer("baud"))
-            .map_err(|_| protocol_error("the baud rate is out of range"))?;
+            .map_err(|error| protocol_error(format!("the baud rate is out of range: {error}")))?;
         let transport = Self::new(address, baud);
         match (
             settings.optional_text("delimiter"),
@@ -44,8 +44,9 @@ impl Configured for SerialTransport {
                 Ok(transport.framed(Framing::Delimited(delimiter.as_bytes().to_vec())))
             }
             (None, Some(length)) => {
-                let length = usize::try_from(length)
-                    .map_err(|_| protocol_error("the frame length is out of range"))?;
+                let length = usize::try_from(length).map_err(|error| {
+                    protocol_error(format!("the frame length is out of range: {error}"))
+                })?;
                 Ok(transport.framed(Framing::Fixed(length)))
             }
             (None, None) => Ok(transport),

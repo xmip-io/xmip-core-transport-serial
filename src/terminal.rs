@@ -22,6 +22,7 @@ use crate::{Framing, read_frame};
 
 /// A pseudo-terminal: the device's end, and the line's end a line opens by
 /// its path.
+#[derive(Debug)]
 pub struct Terminal {
     device: BufReader<TTYPort>,
     /// The line's end, held open for as long as the device's: a
