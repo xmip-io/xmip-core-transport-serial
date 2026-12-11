@@ -89,7 +89,7 @@ mod com {
         /// # Errors
         /// Where Windows refused the port or its settings.
         pub(crate) fn open(path: &str, baud: u32) -> io::Result<Self> {
-            let mut name: Vec<u16> = Vec::with_capacity(path.len() + 5);
+            let mut name: Vec<u16> = Vec::with_capacity(path.len().saturating_add(5));
             if !path.starts_with('\\') {
                 name.extend(r"\\.\".encode_utf16());
             }
